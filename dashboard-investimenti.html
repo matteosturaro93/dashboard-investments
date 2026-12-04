@@ -1,0 +1,639 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Patrimonio &amp; Investimenti — Dashboard Personale</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen">
+  <div id="app" class="max-w-7xl mx-auto px-4 py-6 space-y-6">
+    <!-- Header -->
+    <header class="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500"></span>
+          <span class="text-xs font-semibold uppercase tracking-wider text-slate-500">Dashboard Personale • Chrome PC &amp; Mobile</span>
+        </div>
+        <h1 class="text-2xl font-bold text-slate-900 mt-1">Patrimonio &amp; Investimenti</h1>
+        <p class="text-sm text-slate-500">Monitoraggio posizioni, storico acquisti, allocazione, proiezioni PAC e sincronizzazione Google Sheet</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <button onclick="syncFromGoogleSheet()" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium transition">
+          Sincronizza Sheet
+        </button>
+        <button onclick="exportJSON()" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-sm font-medium transition">
+          Esporta JSON
+        </button>
+        <label class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-sm font-medium transition cursor-pointer">
+          Importa JSON
+          <input type="file" accept=".json,application/json" onchange="importJSON(event)" class="hidden" />
+        </label>
+        <button onclick="resetDefaultData()" class="px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-sm font-medium transition">
+          Ripristina Dati
+        </button>
+      </div>
+    </header>
+
+    <!-- Sheet Sync Config Bar -->
+    <section class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm">
+      <div class="flex flex-col lg:flex-row lg:items-center gap-3">
+        <label class="text-xs font-semibold uppercase tracking-wider text-slate-500 whitespace-nowrap">URL Google Sheet:</label>
+        <input id="sheetUrlInput" type="text"
+          value="https://docs.google.com/spreadsheets/d/1bSoqkx9E0GVKvbEvvUXb3loiu_UZfDyo_dI9czMF0Y8/edit"
+          class="flex-1 px-3 py-2 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500" />
+        <button onclick="saveSheetUrl()" class="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium transition">
+          Salva Link
+        </button>
+      </div>
+      <p id="syncStatus" class="text-xs text-slate-500 mt-2">
+        Per la lettura automatica da Google Sheet, in Fogli Google usa <strong>File &rarr; Condividi &rarr; Pubblica sul web</strong>. Le modifiche locali si salvano in automatico nel browser.
+      </p>
+    </section>
+
+    <!-- KPI Cards -->
+    <section id="kpiGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"></section>
+
+    <!-- Navigation Tabs -->
+    <nav class="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
+      <button data-tab="overview" onclick="switchTab('overview')" class="tab-btn px-4 py-2 rounded-xl text-sm font-semibold bg-blue-600 text-white">Panoramica</button>
+      <button data-tab="positions" onclick="switchTab('positions')" class="tab-btn px-4 py-2 rounded-xl text-sm font-semibold bg-white text-slate-700 hover:bg-slate-100">Posizioni Aperte</button>
+      <button data-tab="transactions" onclick="switchTab('transactions')" class="tab-btn px-4 py-2 rounded-xl text-sm font-semibold bg-white text-slate-700 hover:bg-slate-100">Storico &amp; Nuovo Acquisto</button>
+      <button data-tab="projections" onclick="switchTab('projections')" class="tab-btn px-4 py-2 rounded-xl text-sm font-semibold bg-white text-slate-700 hover:bg-slate-100">Proiezioni PAC</button>
+      <button data-tab="customize" onclick="switchTab('customize')" class="tab-btn px-4 py-2 rounded-xl text-sm font-semibold bg-white text-slate-700 hover:bg-slate-100">Personalizza</button>
+    </nav>
+
+    <!-- Tab: Overview -->
+    <div id="tab-overview" class="tab-panel space-y-6">
+      <div id="chartsGrid" class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div id="card-alloc" class="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+          <h2 class="text-base font-bold text-slate-900 mb-3">Allocazione per Asset Class</h2>
+          <div class="h-72"><canvas id="chartAllocation"></canvas></div>
+        </div>
+        <div id="card-pnl" class="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+          <h2 class="text-base font-bold text-slate-900 mb-3">P&amp;L Aperto per Strumento (&euro;)</h2>
+          <div class="h-72"><canvas id="chartPnl"></canvas></div>
+        </div>
+        <div id="card-flows" class="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm lg:col-span-2">
+          <h2 class="text-base font-bold text-slate-900 mb-3">Acquisti Mensili &amp; Capitale Investito Cumulato (&euro;)</h2>
+          <div class="h-80"><canvas id="chartFlows"></canvas></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab: Positions -->
+    <div id="tab-positions" class="tab-panel hidden bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
+        <h2 class="text-base font-bold text-slate-900">Posizioni Aperte Aggregate (Prezzi Modificabili Live)</h2>
+        <input id="searchAsset" oninput="renderAll()" type="text" placeholder="Filtra per ticker, nome o categoria..."
+          class="px-3 py-2 text-sm border border-slate-300 rounded-xl w-full sm:w-72" />
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse text-sm">
+          <thead>
+            <tr class="border-b border-slate-200 text-xs uppercase text-slate-500">
+              <th class="py-3 pr-3">Simbolo</th>
+              <th class="py-3 px-3">Strumento</th>
+              <th class="py-3 px-3">Categoria</th>
+              <th class="py-3 px-3 text-right">Quote</th>
+              <th class="py-3 px-3 text-right">PMC &euro;</th>
+              <th class="py-3 px-3 text-right">Investito &euro;</th>
+              <th class="py-3 px-3 text-right">Prezzo Attuale &euro;</th>
+              <th class="py-3 px-3 text-right">Valore &euro;</th>
+              <th class="py-3 px-3 text-right">P&amp;L &euro;</th>
+              <th class="py-3 pl-3 text-right">Rend. %</th>
+            </tr>
+          </thead>
+          <tbody id="positionsTableBody" class="divide-y divide-slate-100"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Tab: Transactions -->
+    <div id="tab-transactions" class="tab-panel hidden space-y-6">
+      <form onsubmit="addTransaction(event)" class="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+        <div class="lg:col-span-2">
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Strumento</label>
+          <select id="txAssetSelect" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl"></select>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Data</label>
+          <input id="txDate" type="date" required class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Quantit&agrave;</label>
+          <input id="txQty" type="number" step="any" min="0.0001" required class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Prezzo Unitario &euro;</label>
+          <input id="txPrice" type="number" step="any" min="0.0001" required class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl" />
+        </div>
+        <div class="flex items-end">
+          <button type="submit" class="w-full px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition">
+            + Aggiungi Acquisto
+          </button>
+        </div>
+      </form>
+
+      <div class="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm overflow-x-auto">
+        <h2 class="text-base font-bold text-slate-900 mb-3">Storico Transazioni</h2>
+        <table class="w-full text-left border-collapse text-sm">
+          <thead>
+            <tr class="border-b border-slate-200 text-xs uppercase text-slate-500">
+              <th class="py-2.5 pr-3">ID</th>
+              <th class="py-2.5 px-3">Data</th>
+              <th class="py-2.5 px-3">Simbolo</th>
+              <th class="py-2.5 px-3">Nome</th>
+              <th class="py-2.5 px-3 text-right">Quantit&agrave;</th>
+              <th class="py-2.5 px-3 text-right">Prezzo &euro;</th>
+              <th class="py-2.5 pl-3 text-right">Totale &euro;</th>
+            </tr>
+          </thead>
+          <tbody id="txTableBody" class="divide-y divide-slate-100"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Tab: Projections -->
+    <div id="tab-projections" class="tab-panel hidden bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-5">
+      <h2 class="text-base font-bold text-slate-900">Simulatore Proiezione Patrimonio &amp; PAC</h2>
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Versamento Mensile (&euro;)</label>
+          <input id="pacMonthly" type="number" value="800" min="0" step="50" oninput="renderProjection()"
+            class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Rendimento Annuo Atteso (%)</label>
+          <input id="pacReturn" type="number" value="7.0" step="0.5" oninput="renderProjection()"
+            class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Orizzonte Temporale (Anni)</label>
+          <input id="pacYears" type="number" value="10" min="1" max="35" oninput="renderProjection()"
+            class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl" />
+        </div>
+      </div>
+      <div class="h-80"><canvas id="chartProjection"></canvas></div>
+    </div>
+
+    <!-- Tab: Customize -->
+    <div id="tab-customize" class="tab-panel hidden bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-4">
+      <h2 class="text-base font-bold text-slate-900">Personalizzazione Schede e Grafici</h2>
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
+        <label class="flex items-center gap-2 p-3 border border-slate-200 rounded-xl cursor-pointer">
+          <input type="checkbox" id="toggleAlloc" checked onchange="applyCustomization()" />
+          <span>Mostra Grafico Allocazione</span>
+        </label>
+        <label class="flex items-center gap-2 p-3 border border-slate-200 rounded-xl cursor-pointer">
+          <input type="checkbox" id="togglePnl" checked onchange="applyCustomization()" />
+          <span>Mostra Grafico P&amp;L</span>
+        </label>
+        <label class="flex items-center gap-2 p-3 border border-slate-200 rounded-xl cursor-pointer">
+          <input type="checkbox" id="toggleFlows" checked onchange="applyCustomization()" />
+          <span>Mostra Grafico Flussi Mensili</span>
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const STORAGE_KEY = 'matteo_investimenti_dashboard_v1';
+    const DEFAULT_DATA = {
+      sheetUrl: 'https://docs.google.com/spreadsheets/d/1bSoqkx9E0GVKvbEvvUXb3loiu_UZfDyo_dI9czMF0Y8/edit',
+      realizedPnL: 252.96,
+      assets: [
+        { symbol: 'IUES', name: 'iShares S&P 500 EUR Hedged UCITS ETF', category: 'Azionario', price: 149.81 },
+        { symbol: 'XAIX', name: 'Xtrackers Artificial Intelligence & Big Data UCITS ETF', category: 'Azionario', price: 201.97 },
+        { symbol: 'SJPA', name: 'iShares Core MSCI Japan IMI UCITS ETF', category: 'Azionario', price: 72.40 },
+        { symbol: 'EMAE', name: 'SPDR MSCI EM Asia UCITS ETF', category: 'Azionario', price: 104.27 },
+        { symbol: 'SMEA', name: 'iShares MSCI Europe UCITS ETF', category: 'Azionario', price: 107.36 },
+        { symbol: '0P00013398', name: 'Old Mutual Global Equity Absolute Return Fund', category: 'Azionario', price: 1.963 },
+        { symbol: 'DFNS', name: 'VanEck Defense UCITS ETF', category: 'Azionario', price: 53.83 },
+        { symbol: 'JEDII', name: 'VanEck Space Innovators UCITS ETF', category: 'Azionario', price: 63.80 },
+        { symbol: 'UKRN', name: 'Ukraine Reconstruction / Infrastructure ETF', category: 'Azionario', price: 7.98 },
+        { symbol: '0P00017Z57', name: 'Algebris UCITS Funds', category: 'Bilanciato / Multi-Asset', price: 298.33 },
+        { symbol: 'LYSMART', name: 'Amundi Smart Overnight Return', category: 'Monetario / Liquidità', price: 110.70 },
+        { symbol: 'SGLD', name: 'Invesco Physical Gold ETC', category: 'Oro / Materie Prime', price: 332.83 },
+        { symbol: 'IS02', name: 'iShares J.P. Morgan USD EM Bond EUR Hedged', category: 'Obbligazionario', price: 5.86 },
+        { symbol: 'EHYA', name: 'iShares EUR High Yield Corp Bond UCITS ETF', category: 'Obbligazionario', price: 5.77 },
+        { symbol: '0P00008202', name: 'Lemanik SICAV High Growth', category: 'Azionario', price: 513.89 },
+        { symbol: 'QNTM', name: 'VanEck Quantum Computing UCITS ETF', category: 'Azionario', price: 23.63 }
+      ],
+      transactions: [
+        { id: 'TX-001', date: '2026-11-24', symbol: 'IUES', qty: 8, price: 147.44 },
+        { id: 'TX-002', date: '2026-11-24', symbol: 'XAIX', qty: 3, price: 190.64 },
+        { id: 'TX-003', date: '2026-11-24', symbol: 'SJPA', qty: 5, price: 69.09 },
+        { id: 'TX-004', date: '2026-11-24', symbol: 'EMAE', qty: 7, price: 99.73 },
+        { id: 'TX-005', date: '2026-11-24', symbol: 'SMEA', qty: 6, price: 103.69 },
+        { id: 'TX-006', date: '2026-11-10', symbol: 'IUES', qty: 2, price: 154.49 },
+        { id: 'TX-007', date: '2026-11-10', symbol: 'SMEA', qty: 2, price: 107.76 },
+        { id: 'TX-008', date: '2026-11-10', symbol: 'EMAE', qty: 2, price: 104.65 },
+        { id: 'TX-009', date: '2026-10-09', symbol: '0P00013398', qty: 3586.249, price: 1.954 },
+        { id: 'TX-010', date: '2026-10-12', symbol: 'IUES', qty: 2, price: 160.26 },
+        { id: 'TX-011', date: '2026-10-12', symbol: 'EMAE', qty: 2, price: 113.62 },
+        { id: 'TX-012', date: '2026-10-12', symbol: 'SMEA', qty: 2, price: 103.32 },
+        { id: 'TX-013', date: '2026-10-09', symbol: 'DFNS', qty: 30, price: 50.05 },
+        { id: 'TX-014', date: '2026-10-09', symbol: 'XAIX', qty: 7, price: 224.78 },
+        { id: 'TX-015', date: '2026-10-09', symbol: 'SJPA', qty: 27, price: 74.80 },
+        { id: 'TX-016', date: '2026-09-10', symbol: 'IUES', qty: 2, price: 155.75 },
+        { id: 'TX-017', date: '2026-09-10', symbol: 'EMAE', qty: 2, price: 111.09 },
+        { id: 'TX-018', date: '2026-09-10', symbol: 'SMEA', qty: 2, price: 103.38 },
+        { id: 'TX-019', date: '2026-06-18', symbol: 'JEDII', qty: 11, price: 87.82 },
+        { id: 'TX-020', date: '2026-06-18', symbol: 'EMAE', qty: 4, price: 119.17 },
+        { id: 'TX-021', date: '2026-06-18', symbol: 'SJPA', qty: 14, price: 71.77 },
+        { id: 'TX-022', date: '2026-05-12', symbol: 'SJPA', qty: 30, price: 67.00 },
+        { id: 'TX-023', date: '2026-05-12', symbol: 'UKRN', qty: 120, price: 8.41 },
+        { id: 'TX-024', date: '2026-04-20', symbol: 'EMAE', qty: 5, price: 100.53 },
+        { id: 'TX-025', date: '2026-04-20', symbol: 'SMEA', qty: 5, price: 98.96 },
+        { id: 'TX-026', date: '2026-04-20', symbol: 'IUES', qty: 3, price: 145.88 },
+        { id: 'TX-027', date: '2026-03-12', symbol: 'SMEA', qty: 11, price: 94.99 },
+        { id: 'TX-028', date: '2026-03-12', symbol: 'EMAE', qty: 11, price: 93.37 },
+        { id: 'TX-029', date: '2026-02-03', symbol: '0P00017Z57', qty: 6.79, price: 294.34 },
+        { id: 'TX-030', date: '2025-10-22', symbol: 'LYSMART', qty: 93, price: 107.64 },
+        { id: 'TX-031', date: '2026-01-22', symbol: 'SGLD', qty: 10, price: 396.97 },
+        { id: 'TX-032', date: '2025-10-22', symbol: 'SGLD', qty: 9, price: 323.28 },
+        { id: 'TX-033', date: '2026-01-22', symbol: 'IS02', qty: 280, price: 5.55 },
+        { id: 'TX-034', date: '2025-10-23', symbol: 'IS02', qty: 910, price: 5.50 },
+        { id: 'TX-035', date: '2026-01-22', symbol: 'EHYA', qty: 260, price: 5.87 },
+        { id: 'TX-036', date: '2025-10-22', symbol: 'EHYA', qty: 948, price: 5.80 },
+        { id: 'TX-037', date: '2025-10-28', symbol: '0P00008202', qty: 9.62, price: 416.693 },
+        { id: 'TX-038', date: '2025-10-22', symbol: '0P00017Z57', qty: 11.26, price: 267.229 },
+        { id: 'TX-039', date: '2025-10-22', symbol: 'QNTM', qty: 42, price: 23.36 },
+        { id: 'TX-040', date: '2025-11-10', symbol: 'DFNS', qty: 15, price: 53.84 },
+        { id: 'TX-041', date: '2025-10-22', symbol: 'DFNS', qty: 53, price: 54.47 },
+        { id: 'TX-042', date: '2025-11-10', symbol: 'XAIX', qty: 7, price: 157.98 },
+        { id: 'TX-043', date: '2025-10-22', symbol: 'XAIX', qty: 23, price: 153.50 },
+        { id: 'TX-044', date: '2026-02-03', symbol: 'EMAE', qty: 27, price: 94.70 },
+        { id: 'TX-045', date: '2025-11-10', symbol: 'EMAE', qty: 12, price: 88.86 },
+        { id: 'TX-046', date: '2025-10-22', symbol: 'EMAE', qty: 80, price: 87.80 },
+        { id: 'TX-047', date: '2026-02-03', symbol: 'SMEA', qty: 30, price: 98.49 },
+        { id: 'TX-048', date: '2025-10-22', symbol: 'SMEA', qty: 121, price: 90.80 },
+        { id: 'TX-049', date: '2026-02-03', symbol: 'IUES', qty: 31, price: 144.85 },
+        { id: 'TX-050', date: '2025-10-22', symbol: 'IUES', qty: 110, price: 144.78 }
+      ]
+    };
+
+    let state = loadState();
+    let charts = {};
+
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) return JSON.parse(raw);
+      } catch (e) {}
+      return structuredClone(DEFAULT_DATA);
+    }
+
+    function saveState() {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+    }
+
+    function resetDefaultData() {
+      state = structuredClone(DEFAULT_DATA);
+      saveState();
+      document.getElementById('sheetUrlInput').value = state.sheetUrl;
+      renderAll();
+    }
+
+    function saveSheetUrl() {
+      state.sheetUrl = document.getElementById('sheetUrlInput').value.trim();
+      saveState();
+      document.getElementById('syncStatus').textContent = 'URL Google Sheet salvato nel browser.';
+    }
+
+    function extractSheetId(url) {
+      const m = url.match(/\/d\/([a-zA-Z0-9-_]+)/);
+      return m ? m[1] : null;
+    }
+
+    async function syncFromGoogleSheet() {
+      const sheetId = extractSheetId(state.sheetUrl || document.getElementById('sheetUrlInput').value);
+      const statusEl = document.getElementById('syncStatus');
+      if (!sheetId) {
+        statusEl.textContent = 'URL del foglio non valido.';
+        return;
+      }
+      statusEl.textContent = 'Tentativo di lettura CSV da Google Sheets...';
+      try {
+        const csvUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv&sheet=Storico%20Acquisti`;
+        const res = await fetch(csvUrl);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const text = await res.text();
+        const rows = text.trim().split('
+').slice(1);
+        const parsed = [];
+        rows.forEach((line, idx) => {
+          const cols = line.split(/,(?=(?:(?:[^"]*"){2})*[^"]*$)/).map(c => c.replace(/^"|"$/g, '').trim());
+          if (cols.length >= 7 && cols[2] && Number(cols[5]) > 0 && Number(cols[6]) > 0) {
+            parsed.push({
+              id: cols[0] || `TX-${String(idx + 1).padStart(3, '0')}`,
+              date: cols[1] || '2026-12-04',
+              symbol: cols[2],
+              qty: Number(cols[5]),
+              price: Number(cols[6])
+            });
+          }
+        });
+        if (parsed.length > 0) {
+          state.transactions = parsed;
+          saveState();
+          renderAll();
+          statusEl.textContent = `Sincronizzazione completata: caricate ${parsed.length} operazioni da Google Sheets.`;
+        } else {
+          statusEl.textContent = 'Foglio raggiunto ma nessuna transazione trovata; assicurati che il foglio sia pubblicato sul web.';
+        }
+      } catch (err) {
+        statusEl.textContent = 'Lettura diretta bloccata (foglio non pubblicato sul web o restrizione CORS). Puoi modificare i prezzi/acquisti qui o usare Esporta/Importa JSON.';
+      }
+    }
+
+    function exportJSON() {
+      const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'dashboard-investimenti-backup.json';
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function importJSON(event) {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = JSON.parse(reader.result);
+          if (parsed && Array.isArray(parsed.assets) && Array.isArray(parsed.transactions)) {
+            state = { ...DEFAULT_DATA, ...parsed };
+            saveState();
+            document.getElementById('sheetUrlInput').value = state.sheetUrl || DEFAULT_DATA.sheetUrl;
+            renderAll();
+            document.getElementById('syncStatus').textContent = `Backup importato: ${state.transactions.length} transazioni e ${state.assets.length} strumenti.`;
+          }
+        } catch (e) {
+          document.getElementById('syncStatus').textContent = 'File JSON non valido.';
+        }
+      };
+      reader.readAsText(file);
+    }
+
+    function updateAssetPrice(symbol, newPrice) {
+      const val = parseFloat(newPrice);
+      if (isNaN(val) || val <= 0) return;
+      const asset = state.assets.find(a => a.symbol === symbol);
+      if (asset) {
+        asset.price = val;
+        saveState();
+        renderAll();
+      }
+    }
+
+    function computePortfolio() {
+      const map = new Map();
+      state.assets.forEach(a => {
+        map.set(a.symbol, { ...a, qty: 0, invested: 0, value: 0, pnl: 0, retPct: 0, weightPct: 0 });
+      });
+      state.transactions.forEach(tx => {
+        if (!map.has(tx.symbol)) {
+          map.set(tx.symbol, { symbol: tx.symbol, name: tx.symbol, category: 'Altro', price: tx.price, qty: 0, invested: 0, value: 0, pnl: 0, retPct: 0, weightPct: 0 });
+        }
+        const item = map.get(tx.symbol);
+        item.qty += Number(tx.qty);
+        item.invested += Number(tx.qty) * Number(tx.price);
+      });
+      const list = Array.from(map.values()).filter(x => x.qty > 0);
+      const totalInvested = list.reduce((s, x) => s + x.invested, 0);
+      const totalValue = list.reduce((s, x) => s + (x.qty * x.price), 0);
+      list.forEach(x => {
+        x.pmc = x.invested / x.qty;
+        x.value = x.qty * x.price;
+        x.pnl = x.value - x.invested;
+        x.retPct = x.invested > 0 ? (x.pnl / x.invested) * 100 : 0;
+        x.weightPct = totalValue > 0 ? (x.value / totalValue) * 100 : 0;
+      });
+      const openPnL = totalValue - totalInvested;
+      const openPnLPct = totalInvested > 0 ? (openPnL / totalInvested) * 100 : 0;
+      return { list, totalInvested, totalValue, openPnL, openPnLPct, totalPnL: openPnL + (state.realizedPnL || 0) };
+    }
+
+    const fmtEur = v => new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' }).format(v);
+
+    function renderAll() {
+      populateAssetSelect();
+      const pf = computePortfolio();
+      renderKPIs(pf);
+      renderPositionsTable(pf.list);
+      renderTxTable();
+      renderCharts(pf);
+      renderProjection();
+      applyCustomization();
+    }
+
+    function populateAssetSelect() {
+      const sel = document.getElementById('txAssetSelect');
+      const cur = sel.value;
+      sel.innerHTML = state.assets.map(a => `<option value="${a.symbol}">${a.symbol} &mdash; ${a.name}</option>`).join('');
+      if (cur) sel.value = cur;
+      if (!document.getElementById('txDate').value) {
+        document.getElementById('txDate').value = new Date().toISOString().slice(0, 10);
+      }
+    }
+
+    function renderKPIs(pf) {
+      const cards = [
+        { label: 'Patrimonio Attuale', val: fmtEur(pf.totalValue), sub: `Investito: ${fmtEur(pf.totalInvested)}`, cls: 'text-slate-900' },
+        { label: 'P&L Aperto', val: `${pf.openPnL >= 0 ? '+' : ''}${fmtEur(pf.openPnL)}`, sub: `${pf.openPnLPct >= 0 ? '+' : ''}${pf.openPnLPct.toFixed(2)}%`, cls: pf.openPnL >= 0 ? 'text-emerald-600' : 'text-rose-600' },
+        { label: 'P&L Realizzato', val: `+${fmtEur(state.realizedPnL || 0)}`, sub: 'Posizioni chiuse', cls: 'text-emerald-600' },
+        { label: 'P&L Totale', val: `${pf.totalPnL >= 0 ? '+' : ''}${fmtEur(pf.totalPnL)}`, sub: `${pf.list.length} strumenti attivi`, cls: pf.totalPnL >= 0 ? 'text-emerald-600' : 'text-rose-600' }
+      ];
+      document.getElementById('kpiGrid').innerHTML = cards.map(c => `
+        <div class="bg-white border border-slate-200 rounded-2xl p-4 shadow-sm">
+          <div class="text-xs font-semibold uppercase tracking-wider text-slate-500">${c.label}</div>
+          <div class="text-2xl font-bold mt-1 ${c.cls}">${c.val}</div>
+          <div class="text-xs text-slate-500 mt-1">${c.sub}</div>
+        </div>
+      `).join('');
+    }
+
+    function renderPositionsTable(list) {
+      const q = (document.getElementById('searchAsset')?.value || '').toLowerCase();
+      const filtered = list.filter(x =>
+        x.symbol.toLowerCase().includes(q) ||
+        x.name.toLowerCase().includes(q) ||
+        x.category.toLowerCase().includes(q)
+      );
+      document.getElementById('positionsTableBody').innerHTML = filtered.map(x => `
+        <tr class="hover:bg-slate-50">
+          <td class="py-2.5 pr-3 font-semibold text-blue-700">${x.symbol}</td>
+          <td class="py-2.5 px-3">${x.name}</td>
+          <td class="py-2.5 px-3 text-slate-500">${x.category}</td>
+          <td class="py-2.5 px-3 text-right">${x.qty.toLocaleString('it-IT', { maximumFractionDigits: 3 })}</td>
+          <td class="py-2.5 px-3 text-right">${fmtEur(x.pmc)}</td>
+          <td class="py-2.5 px-3 text-right">${fmtEur(x.invested)}</td>
+          <td class="py-2.5 px-3 text-right">
+            <input type="number" step="any" min="0.0001" value="${x.price}"
+              onchange="updateAssetPrice('${x.symbol}', this.value)"
+              class="w-24 px-2 py-1 text-right text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
+          </td>
+          <td class="py-2.5 px-3 text-right font-semibold">${fmtEur(x.value)}</td>
+          <td class="py-2.5 px-3 text-right font-semibold ${x.pnl >= 0 ? 'text-emerald-600' : 'text-rose-600'}">${x.pnl >= 0 ? '+' : ''}${fmtEur(x.pnl)}</td>
+          <td class="py-2.5 pl-3 text-right ${x.retPct >= 0 ? 'text-emerald-600' : 'text-rose-600'}">${x.retPct >= 0 ? '+' : ''}${x.retPct.toFixed(2)}%</td>
+        </tr>
+      `).join('');
+    }
+
+    function renderTxTable() {
+      const nameBySym = Object.fromEntries(state.assets.map(a => [a.symbol, a.name]));
+      const sorted = [...state.transactions].sort((a, b) => b.date.localeCompare(a.date));
+      document.getElementById('txTableBody').innerHTML = sorted.map(tx => `
+        <tr class="hover:bg-slate-50">
+          <td class="py-2 pr-3 font-mono text-xs text-slate-500">${tx.id}</td>
+          <td class="py-2 px-3">${tx.date}</td>
+          <td class="py-2 px-3 font-semibold text-blue-700">${tx.symbol}</td>
+          <td class="py-2 px-3">${nameBySym[tx.symbol] || tx.symbol}</td>
+          <td class="py-2 px-3 text-right">${Number(tx.qty).toLocaleString('it-IT', { maximumFractionDigits: 3 })}</td>
+          <td class="py-2 px-3 text-right">${fmtEur(tx.price)}</td>
+          <td class="py-2 pl-3 text-right font-medium">${fmtEur(tx.qty * tx.price)}</td>
+        </tr>
+      `).join('');
+    }
+
+    function addTransaction(e) {
+      e.preventDefault();
+      const symbol = document.getElementById('txAssetSelect').value;
+      const date = document.getElementById('txDate').value;
+      const qty = parseFloat(document.getElementById('txQty').value);
+      const price = parseFloat(document.getElementById('txPrice').value);
+      if (!symbol || !date || isNaN(qty) || qty <= 0 || isNaN(price) || price <= 0) return;
+      state.transactions.push({
+        id: `TX-${String(state.transactions.length + 1).padStart(3, '0')}`,
+        date, symbol, qty, price
+      });
+      saveState();
+      document.getElementById('txQty').value = '';
+      document.getElementById('txPrice').value = '';
+      renderAll();
+    }
+
+    function upsertChart(key, canvasId, config) {
+      if (charts[key]) charts[key].destroy();
+      const ctx = document.getElementById(canvasId).getContext('2d');
+      charts[key] = new Chart(ctx, config);
+    }
+
+    function renderCharts(pf) {
+      const catMap = {};
+      pf.list.forEach(x => { catMap[x.category] = (catMap[x.category] || 0) + x.value; });
+      const catLabels = Object.keys(catMap);
+      const catVals = Object.values(catMap);
+      const palette = ['#2563eb', '#0d9488', '#f59e0b', '#6366f1', '#ec4899', '#10b981'];
+
+      upsertChart('alloc', 'chartAllocation', {
+        type: 'doughnut',
+        data: { labels: catLabels, datasets: [{ data: catVals, backgroundColor: palette }] },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'right' } } }
+      });
+
+      const sortedPnl = [...pf.list].sort((a, b) => b.pnl - a.pnl);
+      upsertChart('pnl', 'chartPnl', {
+        type: 'bar',
+        data: {
+          labels: sortedPnl.map(x => x.symbol),
+          datasets: [{
+            label: 'P&L Aperto (€)',
+            data: sortedPnl.map(x => Number(x.pnl.toFixed(2))),
+            backgroundColor: sortedPnl.map(x => x.pnl >= 0 ? '#10b981' : '#ef4444')
+          }]
+        },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } }
+      });
+
+      const monthMap = {};
+      [...state.transactions].sort((a, b) => a.date.localeCompare(b.date)).forEach(tx => {
+        const m = tx.date.slice(0, 7);
+        monthMap[m] = (monthMap[m] || 0) + (tx.qty * tx.price);
+      });
+      const months = Object.keys(monthMap);
+      const monthlyAmounts = months.map(m => Number(monthMap[m].toFixed(2)));
+      let cum = 0;
+      const cumAmounts = monthlyAmounts.map(v => Number((cum += v).toFixed(2)));
+
+      upsertChart('flows', 'chartFlows', {
+        type: 'bar',
+        data: {
+          labels: months,
+          datasets: [
+            { type: 'bar', label: 'Acquisti del Mese (€)', data: monthlyAmounts, backgroundColor: '#93c5fd', yAxisID: 'y' },
+            { type: 'line', label: 'Capitale Cumulato (€)', data: cumAmounts, borderColor: '#0f172a', backgroundColor: '#0f172a', tension: 0.25, yAxisID: 'y1' }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          scales: {
+            y: { position: 'left' },
+            y1: { position: 'right', grid: { drawOnChartArea: false } }
+          }
+        }
+      });
+    }
+
+    function renderProjection() {
+      const pf = computePortfolio();
+      const pm = parseFloat(document.getElementById('pacMonthly')?.value || 0);
+      const rAnn = parseFloat(document.getElementById('pacReturn')?.value || 0) / 100;
+      const years = parseInt(document.getElementById('pacYears')?.value || 10, 10);
+      const labels = [];
+      const proj = [];
+      const contrib = [];
+      let val = pf.totalValue;
+      let totC = pf.totalInvested;
+      const rM = rAnn / 12;
+
+      for (let y = 0; y <= years; y++) {
+        labels.push(`Anno ${y}`);
+        proj.push(Number(val.toFixed(0)));
+        contrib.push(Number(totC.toFixed(0)));
+        for (let m = 0; m < 12; m++) {
+          val = val * (1 + rM) + pm;
+          totC += pm;
+        }
+      }
+
+      upsertChart('proj', 'chartProjection', {
+        type: 'line',
+        data: {
+          labels,
+          datasets: [
+            { label: 'Patrimonio Stimato (€)', data: proj, borderColor: '#2563eb', backgroundColor: 'rgba(37,99,235,0.1)', fill: true, tension: 0.25 },
+            { label: 'Capitale Versato (€)', data: contrib, borderColor: '#64748b', borderDash: [5, 5], tension: 0.25 }
+          ]
+        },
+        options: { responsive: true, maintainAspectRatio: false }
+      });
+    }
+
+    function applyCustomization() {
+      document.getElementById('card-alloc').style.display = document.getElementById('toggleAlloc').checked ? '' : 'none';
+      document.getElementById('card-pnl').style.display = document.getElementById('togglePnl').checked ? '' : 'none';
+      document.getElementById('card-flows').style.display = document.getElementById('toggleFlows').checked ? '' : 'none';
+    }
+
+    function switchTab(tab) {
+      document.querySelectorAll('.tab-panel').forEach(el => el.classList.add('hidden'));
+      document.getElementById(`tab-${tab}`).classList.remove('hidden');
+      document.querySelectorAll('.tab-btn').forEach(btn => {
+        const active = btn.dataset.tab === tab;
+        btn.className = `tab-btn px-4 py-2 rounded-xl text-sm font-semibold ${active ? 'bg-blue-600 text-white' : 'bg-white text-slate-700 hover:bg-slate-100'}`;
+      });
+      if (tab === 'overview') renderCharts(computePortfolio());
+      if (tab === 'projections') renderProjection();
+    }
+
+    renderAll();
+  </script>
+</body>
+</html>
